@@ -1,0 +1,114 @@
+name: Build and Deploy (Azure Container Apps)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      ACR_NAME: ${{ secrets.AZURE_ACR_NAME }}
+      RESOURCE_GROUP: ${{ secrets.AZURE_RESOURCE_GROUP }}
+      CONTAINERAPP_NAME: ${{ secrets.AZURE_CONTAINERAPP_NAME }}
+      CONTAINERAPP_ENV: ${{ secrets.AZURE_CONTAINERAPP_ENV }}
+      APP_URL: ${{ secrets.AZURE_APP_URL }}
+      DEVICE_API_KEYS: ${{ secrets.AZURE_DEVICE_API_KEYS }}
+      MQTT_BROKER: ${{ secrets.AZURE_MQTT_BROKER }}
+      MQTT_PORT: ${{ secrets.AZURE_MQTT_PORT }}
+      MIN_REPLICAS: ${{ secrets.AZURE_ACA_MIN_REPLICAS }}
+      MAX_REPLICAS: ${{ secrets.AZURE_ACA_MAX_REPLICAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Derive image metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ACR_NAME}" ]]; then
+            echo "ACR_NAME secret is not set." >&2
+            exit 1
+          fi
+          echo "ACR_LOGIN_SERVER=${ACR_NAME}.azurecr.io" >> "$GITHUB_ENV"
+          echo "IMAGE_NAME=${ACR_NAME}.azurecr.io/smart-grid-gateway:${GITHUB_SHA}" >> "$GITHUB_ENV"
+          echo "IMAGE_NAME_LATEST=${ACR_NAME}.azurecr.io/smart-grid-gateway:latest" >> "$GITHUB_ENV"
+
+      - name: Log in to ACR
+        shell: bash
+        run: az acr login --name "$ACR_NAME"
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}
+            ${{ env.IMAGE_NAME_LATEST }}
+
+      - name: Deploy Bicep template
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            set -eo pipefail
+            if [[ -z "${RESOURCE_GROUP}" ]]; then
+              echo "RESOURCE_GROUP secret is not set." >&2
+              exit 1
+            fi
+            if [[ -z "${CONTAINERAPP_NAME}" ]]; then
+              echo "CONTAINERAPP_NAME secret is not set." >&2
+              exit 1
+            fi
+            if [[ -z "${CONTAINERAPP_ENV}" ]]; then
+              echo "CONTAINERAPP_ENV secret is not set." >&2
+              exit 1
+            fi
+            if [[ -z "${APP_URL}" ]]; then
+              echo "APP_URL secret is not set." >&2
+              exit 1
+            fi
+            if [[ -z "${DEVICE_API_KEYS}" ]]; then
+              echo "DEVICE_API_KEYS secret is not set." >&2
+              exit 1
+            fi
+
+            extraParameters=()
+            if [[ -n "${MQTT_BROKER}" ]]; then
+              extraParameters+=("mqttBroker=${MQTT_BROKER}")
+            fi
+            if [[ -n "${MQTT_PORT}" ]]; then
+              extraParameters+=("mqttPort=${MQTT_PORT}")
+            fi
+            if [[ -n "${MIN_REPLICAS}" ]]; then
+              extraParameters+=("minReplicas=${MIN_REPLICAS}")
+            fi
+            if [[ -n "${MAX_REPLICAS}" ]]; then
+              extraParameters+=("maxReplicas=${MAX_REPLICAS}")
+            fi
+
+            az deployment group create \
+              --resource-group "${RESOURCE_GROUP}" \
+              --template-file deploy/containerapp.bicep \
+              --parameters \
+                containerAppName="${CONTAINERAPP_NAME}" \
+                managedEnvName="${CONTAINERAPP_ENV}" \
+                containerImage="${IMAGE_NAME}" \
+                containerRegistryServer="${ACR_LOGIN_SERVER}" \
+                containerRegistryUsername="${{ secrets.AZURE_ACR_USERNAME }}" \
+                containerRegistryPassword="${{ secrets.AZURE_ACR_PASSWORD }}" \
+                appUrl="${APP_URL}" \
+                deviceApiKeys="${DEVICE_API_KEYS}" \
+                "${extraParameters[@]}"

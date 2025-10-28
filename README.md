@@ -147,9 +147,21 @@ Langkah berikut mengasumsikan Anda sudah login ke Azure CLI (`az login`) dan mem
    - `minReplicas` / `maxReplicas` untuk mengontrol skala.
 
 Container App akan mengekspos port 8000 secara publik. Anda bisa memverifikasi status lewat:
-```bash
-az containerapp show --name smart-grid-gateway --resource-group <resource-group> --query properties.configuration.ingress.fqdn -o tsv
-```
+   ```bash
+   az containerapp show --name smart-grid-gateway --resource-group <resource-group> --query properties.configuration.ingress.fqdn -o tsv
+   ```
+
+### Otomasi dengan GitHub Actions
+
+1. Konfigurasikan secret repo GitHub Anda agar workflow `Build and Deploy (Azure Container Apps)` bisa login ke Azure dan mengisi parameter Bicep:
+   - `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` - kredensial federated workload identity/service principal.
+   - `AZURE_ACR_NAME`, `AZURE_ACR_USERNAME`, `AZURE_ACR_PASSWORD` - detail ACR untuk push image dan auth Container App.
+   - `AZURE_RESOURCE_GROUP`, `AZURE_CONTAINERAPP_NAME`, `AZURE_CONTAINERAPP_ENV` - resource target.
+   - `AZURE_APP_URL`, `AZURE_DEVICE_API_KEYS` - nilai konfigurasi runtime.
+   - Opsional: `AZURE_MQTT_BROKER`, `AZURE_MQTT_PORT`, `AZURE_ACA_MIN_REPLICAS`, `AZURE_ACA_MAX_REPLICAS`.
+2. Push ke branch `main` (atau jalankan manual lewat tab *Actions*). Workflow akan:
+   - Build image menggunakan Docker, push ke `<ACR_NAME>.azurecr.io`.
+   - Men-deploy template `deploy/containerapp.bicep` dengan tag image terbaru.
 
 ## Troubleshooting
 
