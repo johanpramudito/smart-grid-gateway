@@ -76,6 +76,81 @@ Selama berjalan, setiap payload JSON yang diterima akan dikirim ke REST API. Jik
    - Mengirim data ke `APP_URL/api/device/telemetry` menggunakan `requests.Session`.
 4. Menampilkan log hasil pengiriman, termasuk kesalahan jaringan atau respons HTTP.
 
+## Containerization
+
+### Build & test image locally
+
+1. Pastikan `DEVICE_API_KEYS` dan variabel lain tersedia sebagai variabel lingkungan (atau file `.env` hanya untuk pengujian lokal).
+2. Bangun image:
+   ```bash
+   docker build -t smart-grid-gateway:latest .
+   ```
+3. Jalankan container lokal untuk uji coba:
+   ```bash
+   docker run --rm -p 8000:8000 --env-file .env smart-grid-gateway:latest
+   ```
+   Endpoint health-check tersedia di `http://localhost:8000/`.
+
+> **Catatan:** Jangan commit `.env` atau `bridge.env`. File tersebut sudah dikecualikan di `.dockerignore`.
+
+## Deploy ke Azure Container Apps
+
+Langkah berikut mengasumsikan Anda sudah login ke Azure CLI (`az login`) dan memiliki Resource Group aktif.
+
+1. **Buat Azure Container Registry (opsional jika belum ada):**
+   ```bash
+   az acr create \
+     --resource-group <resource-group> \
+     --name <acr-name> \
+     --sku Basic
+   ```
+2. **Bangun dan push image ke ACR:**
+   ```bash
+   az acr build --registry <acr-name> --image smart-grid-gateway:latest .
+   ```
+   Atau bangun lokal lalu push:
+   ```bash
+   docker build -t <acr-name>.azurecr.io/smart-grid-gateway:latest .
+   az acr login --name <acr-name>
+   docker push <acr-name>.azurecr.io/smart-grid-gateway:latest
+   ```
+3. **Siapkan Container Apps Environment (sekali saja per group):**
+   ```bash
+   az containerapp env create \
+     --name <aca-env-name> \
+     --resource-group <resource-group> \
+     --location <azure-region>
+   ```
+4. **Ambil kredensial ACR:**
+   ```bash
+   az acr credential show --name <acr-name> --resource-group <resource-group>
+   ```
+   Simpan `username` dan `passwords[0].value` untuk parameter template.
+5. **Deploy Container App memakai Bicep:**
+   ```bash
+   az deployment group create \
+     --resource-group <resource-group> \
+     --template-file deploy/containerapp.bicep \
+     --parameters \
+       containerAppName=smart-grid-gateway \
+       managedEnvName=<aca-env-name> \
+       containerImage=<acr-name>.azurecr.io/smart-grid-gateway:latest \
+       containerRegistryServer=<acr-name>.azurecr.io \
+       containerRegistryUsername=<acr-username> \
+       containerRegistryPassword=<acr-password> \
+       appUrl=https://app.smartgrid.local \
+       deviceApiKeys='{"ac1b15fc":"sgm_xxxxx","70f460bd":"sgm_yyyyy"}'
+   ```
+   Parameter opsional:
+   - `mqttBroker` (default `test.mosquitto.org`)
+   - `mqttPort` (default `1883`)
+   - `minReplicas` / `maxReplicas` untuk mengontrol skala.
+
+Container App akan mengekspos port 8000 secara publik. Anda bisa memverifikasi status lewat:
+```bash
+az containerapp show --name smart-grid-gateway --resource-group <resource-group> --query properties.configuration.ingress.fqdn -o tsv
+```
+
 ## Troubleshooting
 
 - **Tidak ada log koneksi MQTT:** Periksa `MQTT_BROKER` dan `MQTT_PORT`, serta pastikan jaringan tidak memblokir port tersebut.

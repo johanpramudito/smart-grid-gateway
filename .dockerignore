@@ -1,0 +1,8 @@
+.git
+.gitignore
+.conda/
+.venv/
+__pycache__/
+.env
+bridge.env
+*.pyc
