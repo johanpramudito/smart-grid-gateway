@@ -5,6 +5,7 @@ from typing import Dict, Any
 import paho.mqtt.client as mqtt
 import requests
 from dotenv import load_dotenv
+from flask import Flask  # <-- ADD THIS
 
 # --- Load environment ---
 # Try bridge.env first (if you keep a dedicated env for this bridge), then fallback to .env.
@@ -112,8 +113,29 @@ def main():
     print(f"[mqtt] connecting…")
     client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
 
-    print("[bridge] listening for telemetry… (topic: /device/+/telemetry)")
-    client.loop_forever(retry_first_connection=True)
+    # --- MODIFIED PART ---
+    
+    # 1. Start the MQTT loop in a background thread
+    #    (replaces client.loop_forever())
+    client.loop_start() 
+    print("[bridge] listening for telemetry in background… (topic: /device/+/telemetry)")
+
+    # 2. Start a minimal Flask web server for Render
+    app = Flask(__name__)
+    
+    @app.route('/')
+    def health_check():
+        """This endpoint just tells Render the service is alive."""
+        return "MQTT Gateway is running.", 200
+
+    # Render provides the $PORT environment variable
+    port = int(os.getenv("PORT", 10000))
+    print(f"[ web ] starting health check server on 0.0.0.0:{port}")
+    
+    # Run the web server in the main thread
+    app.run(host='0.0.0.0', port=port)
+    
+    # --- END OF MODIFIED PART ---
 
 if __name__ == "__main__":
     main()
